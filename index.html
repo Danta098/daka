@@ -179,7 +179,19 @@ h1,h2,h3,p{margin:0}
 .cell.empty{background:none}
 .cell.future{opacity:.45}
 .detail p{margin-top:8px}
-.stickers{display:flex;flex-wrap:wrap;gap:6px;font-size:30px;margin-top:8px}
+.stk-img{width:1em;height:1em;object-fit:contain;vertical-align:middle;display:inline-block}
+.set{margin-top:14px}
+.set h4{margin:0;font-size:16px}.set h4 small{color:var(--muted);font-weight:400;margin-left:4px}
+.stk-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(58px,1fr));gap:8px;margin-top:8px}
+.stk-cell{position:relative;display:grid;place-items:center;aspect-ratio:1;border-radius:14px;background:#FBF4E8;font-size:34px;line-height:1}
+.stk-cell .stk-img{width:86%;height:86%}
+.stk-cell.locked{filter:grayscale(1);opacity:.28}
+.stk-cell i{position:absolute;right:3px;bottom:2px;font-size:11px;font-style:normal;color:var(--muted);background:#fff;border-radius:6px;padding:0 4px}
+button.stk-cell{width:100%}
+.set-admin{padding:12px 0;border-top:1px solid var(--line)}
+.set-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.tg{flex:none;min-height:44px;padding:0 14px;border-radius:12px;background:#F5EADB;color:var(--muted);font-weight:700;font-size:15px}
+.tg.on{background:var(--pl-s);color:var(--pl-d)}
 
 /* 家长验证与设置 */
 .q{font-size:40px;font-weight:800;text-align:center;margin:20px 0 10px;font-variant-numeric:tabular-nums}
@@ -219,7 +231,7 @@ h1,h2,h3,p{margin:0}
 <script>
 'use strict';
 /* ========== 数据 ========== */
-const VERSION='0.3';
+const VERSION='0.4';
 const KEY='kidcheckin.v1';
 const TASK_KEYS=['hanzi','raz','play'];
 const TASKS={
@@ -364,7 +376,13 @@ const RAZ_STEPS=[
   {k:'quiz',e:'✅',n:'小测验',en:'Quiz'}
 ];
 const RAZ_LEVELS=['aa','A','B','C','D','E','F','G','H','I','J','K'];
-const STICKERS=['🦁','🐯','🐼','🐨','🐰','🦊','🐸','🐵','🦄','🐳','🐬','🦋','🐞','🐝','🦖','🐢','🐧','🦉','🐙','🦒','🐶','🐱','🐹','🦔'];
+const STICKERS=['🦁','🐯','🐼','🐨','🐰','🦊','🐸','🐵','🐳','🐬','🐞','🐝','🦖','🐢','🐧','🦉','🐙','🦒','🐶','🐱','🐹','🦔'];
+// 网站自带的主题贴纸只用系统表情；自定义系列的图片只存在这台手机的IndexedDB里，不上传网站
+const BUILTIN_SETS=[
+  {id:'b-pony',name:'彩虹小马',items:['🦄','🐴','🌈','🎠','💖','🍭','🧁','🌟','🦋','🍬']},
+  {id:'b-princess',name:'公主城堡',items:['👸','👑','🏰','💎','🪄','👗','👠','🎀','🩰','🧚']},
+  {id:'b-animal',name:'动物朋友',items:STICKERS}];
+const DEFAULT_SETS=()=>[{id:'c-pony',name:'小马宝莉'},{id:'c-princess',name:'迪士尼公主'},{id:'c-mengke',name:'宝贝萌可'}];
 const PRAISE_ZH=['太棒了！','你真厉害！','又得到一颗星星！','真了不起！','做得真好！'];
 const PRAISE_EN=['Good job!','Great!','Well done!','Awesome!'];
 
@@ -385,7 +403,7 @@ function greet(){const h=new Date().getHours();return h<11?'早上好':h<13?'中
 function toast(msg){let t=$('#toast');if(!t){t=document.createElement('div');t.id='toast';t.setAttribute('role','status');document.body.appendChild(t);}t.textContent=msg;t.classList.add('show');clearTimeout(t._h);t._h=setTimeout(()=>t.classList.remove('show'),2800);}
 
 /* ========== 存储 ========== */
-function blank(){return{v:1,settings:{sv:2,nick:'宝贝',newPerDay:10,reviewPerDay:6,targetMin:90,playTarget:30,razLevel:'aa',list:DEFAULT_LIST},nextIdx:0,chars:{},days:{},stickers:[],razLists:{}};}
+function blank(){return{v:1,settings:{sv:2,nick:'宝贝',newPerDay:10,reviewPerDay:6,targetMin:90,playTarget:30,razLevel:'aa',list:DEFAULT_LIST},nextIdx:0,chars:{},days:{},stickers:[],razLists:{},stickerSets:DEFAULT_SETS(),stkOff:['b-animal']};}
 let NEED_REPLAN=false;
 function migrate(s){const b=blank(),old=s.settings||{};
   if(!(old.sv>=2)){old.newPerDay=10;old.sv=2;NEED_REPLAN=true;}  // v0.2：跟四五快读，每天一课10个字
@@ -486,6 +504,28 @@ const REC={
     this.mr=null;try{await this.put(rec);}catch(e){toast('录音没保存成功：手机存储空间可能不够了');}res(rec);};mr.stop();});}
 };
 
+/* ========== 自定义贴纸图片（只存在本机IndexedDB，不上传网站） ========== */
+const STK={db:null,list:[],urls:new Map(),
+  open(){if(this.db) return Promise.resolve(this.db);return new Promise((res,rej)=>{const r=indexedDB.open('kidcheckin-stk',1);r.onupgradeneeded=()=>r.result.createObjectStore('imgs',{keyPath:'id'});r.onsuccess=()=>{this.db=r.result;res(this.db);};r.onerror=()=>rej(r.error);});},
+  async all(){const db=await this.open();return new Promise((res,rej)=>{const q=db.transaction('imgs').objectStore('imgs').getAll();q.onsuccess=()=>res(q.result||[]);q.onerror=()=>rej(q.error);});},
+  async put(rec){const db=await this.open();return new Promise((res,rej)=>{const tx=db.transaction('imgs','readwrite');tx.objectStore('imgs').put(rec);tx.oncomplete=res;tx.onerror=()=>rej(tx.error);});},
+  async del(ids){const db=await this.open();return new Promise(res=>{const tx=db.transaction('imgs','readwrite'),st=tx.objectStore('imgs');[].concat(ids).forEach(id=>st.delete(id));tx.oncomplete=res;});},
+  async clear(){const db=await this.open();return new Promise(res=>{const tx=db.transaction('imgs','readwrite');tx.objectStore('imgs').clear();tx.oncomplete=res;});},
+  async load(){if(!window.indexedDB) return;try{const list=await this.all();this.urls.forEach(u=>URL.revokeObjectURL(u));this.urls.clear();
+    this.list=list.sort((a,b)=>a.added-b.added);list.forEach(r=>this.urls.set(r.id,URL.createObjectURL(r.blob)));}catch(e){}}
+};
+function stkHTML(c){if(!c) return '';c=String(c);if(c.startsWith('img:')){const u=STK.urls.get(c.slice(4));return u?`<img class="stk-img" src="${u}" alt="">`:'⭐';}return esc(c);}
+function allSets(){const off=new Set(S.stkOff||[]);
+  const custom=(S.stickerSets||[]).map(s=>({...s,custom:true,items:STK.list.filter(r=>r.set===s.id).map(r=>'img:'+r.id)}));
+  return [...custom,...BUILTIN_SETS.map(s=>({...s}))].map(s=>({...s,on:!off.has(s.id)}));}
+function setNameOf(c){const s=allSets().find(x=>x.items.includes(c));return s?s.name:'';}
+function shrink(file,max=360){return new Promise((res,rej)=>{const u=URL.createObjectURL(file),im=new Image();
+  im.onload=()=>{const k=Math.min(1,max/Math.max(im.naturalWidth,im.naturalHeight)),w=Math.max(1,Math.round(im.naturalWidth*k)),h=Math.max(1,Math.round(im.naturalHeight*k));
+    const c=document.createElement('canvas');c.width=w;c.height=h;c.getContext('2d').drawImage(im,0,0,w,h);URL.revokeObjectURL(u);
+    c.toBlob(b=>b?res(b):rej(new Error('压缩失败')),'image/webp',0.85);};
+  im.onerror=()=>{URL.revokeObjectURL(u);rej(new Error('读不了这张图'));};im.src=u;});}
+const blobToData=b=>new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(r.result);r.onerror=()=>rej(r.error);r.readAsDataURL(b);});
+
 /* ========== 视图 ========== */
 let view='home',vs={},gateUntil=0,lastDay=today();
 const app=$('#app');
@@ -512,7 +552,7 @@ function vHome(){
     <div class="streak" aria-label="连续打卡${streak()}天"><span aria-hidden="true">🔥</span><b>${streak()}天</b><small>连续打卡</small></div></header>
   <section class="card ${n===3?'alldone':''}" aria-label="今天的星星">
     <div class="star-row">${TASK_KEYS.map(k=>`<span class="star ${d[k].done?'on':''}" role="img" aria-label="${TASKS[k].name}${d[k].done?'已完成':'未完成'}">⭐</span>`).join('')}</div>
-    <p class="stars-tip">${n===3?`三颗星星集齐啦！今天的贴纸 <span class="stk">${d.sticker||''}</span>`:`还差 <b>${3-n}</b> 颗星星，加油！`}</p>
+    <p class="stars-tip">${n===3?`三颗星星集齐啦！今天的贴纸 <span class="stk">${stkHTML(d.sticker)}</span>`:`还差 <b>${3-n}</b> 颗星星，加油！`}</p>
     <div class="bar" aria-hidden="true"><i style="width:${pct}%"></i></div>
     <p class="time-txt">今天一起学习玩耍 <b data-total>${mins(tot)}</b> 分钟 · 目标 ${s.targetMin} 分钟</p>
   </section>
@@ -655,7 +695,7 @@ function vBook(){const ym=vs.ym||today().slice(0,7);const [y,m]=ym.split('-').ma
   const playH=Object.values(S.days).reduce((a,r)=>a+elapsed(r.play),0)/3600;
   let cells='';for(let i=0;i<lead;i++) cells+='<div class="cell empty"></div>';
   for(let dd=1;dd<=nd;dd++){const k=`${y}-${pad(m)}-${pad(dd)}`,r=S.days[k],n=doneCount(r);
-    const inner=n===3&&r.sticker?`<span class="s" aria-hidden="true">${r.sticker}</span>`:!n?'':`<span class="dots" aria-hidden="true">${[0,1,2].map(i=>`<i class="${i<n?'on':''}"></i>`).join('')}</span>`;
+    const inner=n===3&&r.sticker?`<span class="s" aria-hidden="true">${stkHTML(r.sticker)}</span>`:!n?'':`<span class="dots" aria-hidden="true">${[0,1,2].map(i=>`<i class="${i<n?'on':''}"></i>`).join('')}</span>`;
     cells+=`<button class="cell ${k===t0?'today':''} ${vs.sel===k?'sel':''} ${k>t0?'future':''}" data-act="sel" data-k="${k}" aria-label="${m}月${dd}日，${n}颗星"><span class="n">${dd}</span>${k>t0?'':inner}</button>`;}
   const prev=ymd(new Date(y,m-2,1)).slice(0,7),next=ymd(new Date(y,m,1)).slice(0,7);
   return `<header class="hello"><div><p class="date">${esc(S.settings.nick)}的</p><h1>贴纸本</h1></div></header>
@@ -664,10 +704,17 @@ function vBook(){const ym=vs.ym||today().slice(0,7);const [y,m]=ym.split('-').ma
     <div class="cal">${'一二三四五六日'.split('').map(w=>`<div class="wd">${w}</div>`).join('')}${cells}</div>
     <p class="note">集齐三颗星的日子会贴上贴纸，没集齐的显示几个小点。点日期看当天记录。</p></section>
   ${vs.sel?dayDetail(vs.sel):''}
-  <section class="card"><h3 class="sec-title">我的贴纸（${S.stickers.length}张）</h3>
-    ${S.stickers.length?`<div class="stickers">${S.stickers.slice().reverse().map(x=>`<span title="${x.date}">${x.s}</span>`).join('')}</div>`:'<p class="note">集齐三颗星就能得到第一张贴纸。</p>'}</section>
+  ${stkCollection()}
   ${nav('book')}`;
 }
+function stkCollection(){const cnt={};S.stickers.forEach(x=>{cnt[x.s]=(cnt[x.s]||0)+1;});
+  const sets=allSets().filter(s=>s.items.length&&(s.on||s.items.some(c=>cnt[c])));
+  const known=new Set(sets.flatMap(s=>s.items)),orphan=[...new Set(S.stickers.map(x=>x.s))].filter(c=>!known.has(c));
+  const grid=items=>`<div class="stk-grid">${items.map(c=>`<span class="stk-cell ${cnt[c]?'':'locked'}" ${cnt[c]?'':'aria-label="还没得到"'}>${stkHTML(c)}${cnt[c]>1?`<i>×${cnt[c]}</i>`:''}</span>`).join('')}</div>`;
+  return `<section class="card"><h3 class="sec-title">我的贴纸（${S.stickers.length}张）</h3>
+    <p class="note" style="margin-top:2px">${S.stickers.length?'灰色的是还没得到的，集齐三颗星就能再得一张。':'集齐三颗星就能得到第一张贴纸。灰色的是还没得到的。'}</p>
+    ${sets.map(s=>`<div class="set"><h4>${esc(s.name)} <small>${s.items.filter(c=>cnt[c]).length} / ${s.items.length}</small></h4>${grid(s.items)}</div>`).join('')}
+    ${orphan.length?`<div class="set"><h4>其他</h4>${grid(orphan)}</div>`:''}</section>`;}
 function dayDetail(k){const r=S.days[k];
   if(!r) return `<section class="card detail"><h3 class="sec-title">${dateLabel(k)}</h3><p class="muted">这天没有打卡记录。</p></section>`;
   const h=r.hanzi,z=r.raz,p=r.play,a=p.act&&ACTS[p.act];
@@ -717,29 +764,41 @@ function vParent(){const s=S.settings,L=LIST;const cur=LIST.flat[Math.min(S.next
     <p class="note" id="voiceInfo">${TTS.ok?'正在检查手机自带的朗读声音…':'这个浏览器不支持朗读，换Safari或Chrome打开。'}</p>
     ${TTS.ok?`<div class="row"><button class="btn soft" data-act="try-zh">试听中文</button><button class="btn soft" data-act="try-en">试听英文</button></div>`:''}
   </section>
+  ${stkAdmin()}
   <section class="card"><h3 class="sec-title">备份</h3>
-    <p class="note" style="margin-top:2px">记录只存在这台手机的浏览器里。清理浏览器数据会丢，建议每周导出一次备份。录音不在备份里。</p>
+    <p class="note" style="margin-top:2px">记录只存在这台手机的浏览器里。清理浏览器数据会丢，建议每周导出一次备份。备份里有贴纸图片，没有录音。</p>
     <div class="row"><button class="btn soft" data-act="export">⬇️ 导出备份</button><label class="btn soft" style="cursor:pointer">⬆️ 导入备份<input type="file" accept="application/json,.json" data-act-change="import" hidden></label></div>
     <div class="row"><button class="link danger" data-act="reset">清空全部记录</button></div>
   </section>
   <p class="note" style="text-align:center">小星星打卡 v${VERSION}</p>
   ${nav('parent')}`;}
+function stkAdmin(){
+  return `<section class="card"><h3 class="sec-title">贴纸</h3>
+  <p class="note" style="margin-top:2px">集齐三颗星时，从打开的系列里随机发一张，没得过的优先。自己加的图片只存在这台手机里，不会传到网站上。</p>
+  ${allSets().map(s=>`<div class="set-admin"><div class="set-head"><b>${esc(s.name)} <small class="muted">${s.items.length}张</small></b>
+      <button class="tg ${s.on?'on':''}" data-act="stk-on" data-id="${s.id}" aria-pressed="${s.on}">${s.on?'✓ 发这套':'不发'}</button></div>
+    ${s.items.length?`<div class="stk-grid">${s.items.map(c=>s.custom?`<button class="stk-cell" data-act="stk-del" data-id="${c.slice(4)}" aria-label="删除这张贴纸">${stkHTML(c)}</button>`:`<span class="stk-cell">${stkHTML(c)}</span>`).join('')}</div>`:(s.custom?'<p class="note">还没有图片。</p>':'')}
+    ${s.custom?`<div class="row" style="justify-content:space-between"><label class="btn soft">＋ 从相册添加<input type="file" accept="image/*" multiple hidden data-act-change="stk-add" data-set="${s.id}"></label><button class="link danger" data-act="set-del" data-id="${s.id}">删除这个系列</button></div>${s.items.length?'<p class="note">点一下图片可以删掉它。</p>':''}`:''}
+  </div>`).join('')}
+  <div class="bk-add"><input id="setNew" placeholder="新系列名字，比如 汪汪队" maxlength="12" autocomplete="off" aria-label="新系列名字"><button class="btn soft" data-act="set-add">新建系列</button></div>
+  </section>`;}
 function voiceInfo(){const el=$('#voiceInfo');if(!el||!TTS.ok) return;const zh=TTS.voice('zh-CN'),en=TTS.voice('en-US');
   el.textContent=`中文声音：${zh?zh.name:'没找到（汉字读音会用默认声音）'}；英文声音：${en?en.name:'没找到'}`;}
 
 /* ========== 庆祝 ========== */
 function celebrate(big,title,sub){const o=$('#overlay');
-  const rain=reduced()?'':`<div class="rain" aria-hidden="true">${Array.from({length:18},()=>`<i style="left:${rand(0,95)}%;animation-duration:${(rand(18,32)/10).toFixed(1)}s;animation-delay:${(rand(0,8)/10).toFixed(1)}s">${pick(['⭐','🌟','✨','🎉',big])}</i>`).join('')}</div>`;
-  o.innerHTML=`<div class="cele" role="dialog" aria-modal="true" aria-labelledby="ceT"><div class="burst" aria-hidden="true">${big}</div><h2 id="ceT">${title}</h2><p>${sub}</p><button class="btn big primary t-hz" data-act="close-ov">好耶！</button></div>${rain}`;
+  const rain=reduced()?'':`<div class="rain" aria-hidden="true">${Array.from({length:18},()=>`<i style="left:${rand(0,95)}%;animation-duration:${(rand(18,32)/10).toFixed(1)}s;animation-delay:${(rand(0,8)/10).toFixed(1)}s">${pick(['⭐','🌟','✨','🎉',...(String(big).startsWith('img:')?[]:[big])])}</i>`).join('')}</div>`;
+  o.innerHTML=`<div class="cele" role="dialog" aria-modal="true" aria-labelledby="ceT"><div class="burst" aria-hidden="true">${stkHTML(big)}</div><h2 id="ceT">${title}</h2><p>${sub}</p><button class="btn big primary t-hz" data-act="close-ov">好耶！</button></div>${rain}`;
   o.hidden=false;setTimeout(()=>{const b=$('#overlay .btn');b&&b.focus();},50);chime('win');}
-function pickSticker(){const have=new Set(S.stickers.map(x=>x.s));const fresh=STICKERS.filter(s=>!have.has(s));return pick(fresh.length?fresh:STICKERS);}
+function pickSticker(){const have=new Set(S.stickers.map(x=>x.s));let pool=allSets().filter(s=>s.on).flatMap(s=>s.items);
+  if(!pool.length) pool=STICKERS;const fresh=pool.filter(c=>!have.has(c));return pick(fresh.length?fresh:pool);}
 function streak(){const d=new Date();const full=k=>doneCount(S.days[k])===3;let n=0;if(!full(ymd(d))) d.setDate(d.getDate()-1);while(full(ymd(d))){n++;d.setDate(d.getDate()-1);}return n;}
 function complete(k){const d=D();if(d[k].done) return;
   if(k==='raz'&&!RAZ_STEPS.some(s=>d.raz.steps[s.k])){toast('先点亮上面至少一个小任务，再来领星星');return;}
   tStop(d[k]);d[k].done=true;d[k].doneAt=Date.now();
   const n=doneCount(d);if(n===3&&!d.sticker){d.sticker=pickSticker();S.stickers.push({s:d.sticker,date:today()});}
   save();const nick=S.settings.nick;
-  if(n===3){celebrate(d.sticker,'三颗星星集齐啦！',`奖励一张贴纸 ${d.sticker}，明天继续哦`);TTS.say(`太棒了，${nick}！三颗星星都集齐啦！`);}
+  if(n===3){const nm=setNameOf(d.sticker);celebrate(d.sticker,'三颗星星集齐啦！',`奖励一张${esc(nm)}贴纸，明天继续哦`);TTS.say(`太棒了，${nick}！三颗星星都集齐啦！奖励一张${nm}贴纸！`);}
   else{celebrate('⭐',`${TASKS[k].name} 完成！`,`得到一颗星星，还差 ${3-n} 颗`);TTS.say(`${pick(PRAISE_ZH)}${nick}，又得到一颗星星！`);}
 }
 function undo(k){if(!confirm('取消这一项的完成？星星会收回。')) return;const d=D();d[k].done=false;
@@ -823,10 +882,19 @@ const ACT={
     S.razLists[lv]=uniq;save();toast(`已保存：${lv}级 ${uniq.length} 本${gone?`（${gone}本读过的书移出了书单，阅读记录还在）`:''}`);render();},
   'try-zh':()=>sayChar('木'),
   'try-en':()=>TTS.say('Good job! Let\'s read a book.','en-US'),
-  export:()=>{const blob=new Blob([JSON.stringify(S,null,1)],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);
-    a.download=`小星星打卡备份-${today()}.json`;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),5000);toast('备份文件已开始下载');},
-  reset:()=>{if(!confirm('清空全部打卡记录和设置？此操作无法撤销，建议先导出备份。')) return;if(!confirm('再确认一次：真的全部清空吗？')) return;
-    S=blank();LIST=parseList(S.settings.list);save();toast('已清空');go('home');}
+  export:async()=>{let imgs=[];try{imgs=await Promise.all((await STK.all()).map(async r=>({id:r.id,set:r.set,added:r.added,data:await blobToData(r.blob)})));}catch(e){}
+    const blob=new Blob([JSON.stringify({...S,stkImgs:imgs})],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);
+    a.download=`小星星打卡备份-${today()}.json`;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),5000);toast(`备份文件已开始下载${imgs.length?`（含${imgs.length}张贴纸图片）`:''}`);},
+  'stk-on':el=>{const id=el.dataset.id,off=new Set(S.stkOff||[]);if(off.has(id)) off.delete(id);else off.add(id);S.stkOff=[...off];save();render();},
+  'stk-del':async el=>{if(!confirm('删掉这张贴纸图片？已经发给孩子的这张会变成一颗星星。')) return;await STK.del(el.dataset.id);await STK.load();render();},
+  'set-add':()=>{const inp=$('#setNew'),n=((inp&&inp.value)||'').trim();if(!n){toast('先输入系列名字');inp&&inp.focus();return;}
+    if((S.stickerSets||[]).some(x=>x.name===n)){toast('已经有这个系列了');return;}
+    S.stickerSets=[...(S.stickerSets||[]),{id:'c-'+Date.now().toString(36),name:n}];save();toast(`已新建：${n}`);render();},
+  'set-del':async el=>{const id=el.dataset.id,st=(S.stickerSets||[]).find(x=>x.id===id);if(!st) return;const ids=STK.list.filter(x=>x.set===id).map(x=>x.id);
+    if(!confirm(`删掉「${st.name}」系列${ids.length?`和里面的${ids.length}张图片`:''}？已经发给孩子的会变成星星。`)) return;
+    if(ids.length) await STK.del(ids);S.stickerSets=S.stickerSets.filter(x=>x.id!==id);save();await STK.load();render();},
+  reset:()=>{if(!confirm('清空全部打卡记录和设置（包括自己加的贴纸图片）？此操作无法撤销，建议先导出备份。')) return;if(!confirm('再确认一次：真的全部清空吗？')) return;
+    S=blank();LIST=parseList(S.settings.list);save();STK.clear().catch(()=>{}).then(()=>STK.load()).then(()=>render());toast('已清空');go('home');}
 };
 document.addEventListener('click',e=>{const el=e.target.closest('[data-act]');if(!el||el.disabled) return;const f=ACT[el.dataset.act];if(f){e.preventDefault();f(el,e);}});
 document.addEventListener('input',e=>{const b=e.target.dataset.bind;if(!b) return;const v=e.target.value;
@@ -835,10 +903,16 @@ document.addEventListener('input',e=>{const b=e.target.dataset.bind;if(!b) retur
   else if(b==='playNote') D().play.note=v;
   else return;save();});
 document.addEventListener('change',e=>{const t=e.target;
+  if(t.dataset.actChange==='stk-add'){const files=[...(t.files||[])],set=t.dataset.set;t.value='';if(!files.length) return;
+    (async()=>{let ok=0;for(const f of files){try{const blob=await shrink(f);await STK.put({id:Date.now().toString(36)+Math.random().toString(36).slice(2,6),set,blob,added:Date.now()+ok});ok++;}catch(e){}}
+      await STK.load();render();toast(ok===files.length?`已添加${ok}张贴纸`:`添加了${ok}张，有${files.length-ok}张读不了`);})();return;}
   if(t.dataset.actChange==='import'){const f=t.files&&t.files[0];if(!f) return;const r=new FileReader();
-    r.onload=()=>{try{const s=JSON.parse(r.result);if(!s||s.v!==1||!s.days||!s.settings) throw 0;
-      if(!confirm('用备份覆盖这台手机上的当前记录？')) return;S=migrate(s);LIST=parseList(S.settings.list);save();toast('备份已导入');render();}
-      catch(_){toast('这不是小星星打卡的备份文件');}};r.readAsText(f);t.value='';return;}
+    r.onload=async()=>{let s;try{s=JSON.parse(r.result);if(!s||s.v!==1||!s.days||!s.settings) throw 0;}catch(_){toast('这不是小星星打卡的备份文件');return;}
+      if(!confirm('用备份覆盖这台手机上的当前记录？')) return;
+      const imgs=Array.isArray(s.stkImgs)?s.stkImgs:[];delete s.stkImgs;
+      if(imgs.length){try{await STK.clear();for(const x of imgs){const blob=await (await fetch(x.data)).blob();await STK.put({id:x.id,set:x.set,added:x.added,blob});}}catch(e){toast('贴纸图片没能全部恢复');}}
+      S=migrate(s);LIST=parseList(S.settings.list);save();await STK.load();toast('备份已导入');render();};
+    r.readAsText(f);t.value='';return;}
   const b=t.dataset.bind;if(!b) return;
   if(b==='razFilter') return;
   else if(b==='targetMin'||b==='playTarget'){S.settings[b]=+t.value;save();}
@@ -868,6 +942,7 @@ stopStale();
 if(NEED_REPLAN) replanToday();
 history.replaceState({v:'home'},'','#home');
 render();
+STK.load().then(()=>{if(STK.list.length) render();});
 if('serviceWorker' in navigator&&location.protocol==='https:') navigator.serviceWorker.register('sw.js?v='+VERSION).catch(()=>{});
 </script>
 </body>
